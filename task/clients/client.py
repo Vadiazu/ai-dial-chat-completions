@@ -10,38 +10,54 @@ class DialClient(BaseClient):
 
     def __init__(self, deployment_name: str):
         super().__init__(deployment_name)
-        #TODO:
-        # Documentation: https://pypi.org/project/aidial-client/
-        # 1. Create Dial client with:
-        #   - base_url=DIAL_ENDPOINT
-        #   - api_key=self._api_key
-        # 2. Create AsyncDial client with:
-        #   - base_url=DIAL_ENDPOINT
-        #   - api_key=self._api_key
+        # Create sync and async aidial clients
+        self._client = Dial(base_url=DIAL_ENDPOINT, api_key=self._api_key)
+        self._async_client = AsyncDial(base_url=DIAL_ENDPOINT, api_key=self._api_key)
+
+    def _attr(self, obj, name, default=None):
+        if isinstance(obj, dict):
+            return obj.get(name, default)
+        return getattr(obj, name, default)
 
     def get_completion(self, messages: list[Message]) -> Message:
-        #TODO:
-        # 1. Create chat completions with client (client.chat.completions.create) with such params:
-        #   - deployment_name=self._deployment_name
-        #   - messages=[msg.to_dict() for msg in messages]
-        # 2. Check if 'choices' are present in `response`
-        #       -> check if message is present in `choices[0]`
-        #           -> print message content and return message with assistant role and message content
-        # 3. If choices are not present then raise Exception("No choices in response found")
-        raise NotImplementedError
+        response = self._client.chat.completions.create(
+            deployment_name=self._deployment_name,
+            messages=[m.to_dict() for m in messages],
+        )
+        choices = self._attr(response, "choices", None)
+        if not choices:
+            raise Exception("No choices in response found")
+        choice = choices[0]
+        msg = choice.get("message") if isinstance(choice, dict) else getattr(choice, "message", None)
+        if isinstance(msg, dict):
+            content = msg.get("content", "")
+        else:
+            content = getattr(msg, "content", "") if msg is not None else ""
+        print(content)
+        return Message(role=Role.AI, content=content)
 
     async def stream_completion(self, messages: list[Message]) -> Message:
-        #TODO:
-        # 1. Create chat completions with client (async_client.chat.completions.create) with such params:
-        #   - deployment_name=self._deployment_name
-        #   - messages=[msg.to_dict() for msg in messages]
-        #   - stream=True
-        # 2. Create array with `contents` name (here we will collect all content chunks)
-        # 3. Make async loop from `chunks` (from 1st step)
-        # 4. If chunk has choices and their len > 0 then:
-        #       -> get it's `delta`
-        #           -> if delta is present and has content
-        #               -> print(delta.content, end='') and add content to `contents` array
-        # 5. Print empty row `print()` (it will represent the end of streaming and in console we will print input from a new line)
-        # 6. Return Message with assistant role and message content (`''.join(contents)`)
-        raise NotImplementedError
+        # The aidial Async API's create(...) is a coroutine that returns
+        # an async iterator when awaited. Await it first, then iterate.
+        stream_obj = await self._async_client.chat.completions.create(
+            deployment_name=self._deployment_name,
+            messages=[m.to_dict() for m in messages],
+            stream=True,
+        )
+        contents: list[str] = []
+        async for chunk in stream_obj:
+            choices = chunk.get("choices") if isinstance(chunk, dict) else getattr(chunk, "choices", None)
+            if not choices:
+                continue
+            choice = choices[0]
+            delta = choice.get("delta") if isinstance(choice, dict) else getattr(choice, "delta", None)
+            content_piece = ""
+            if isinstance(delta, dict):
+                content_piece = delta.get("content", "") or ""
+            else:
+                content_piece = getattr(delta, "content", "") if delta is not None else ""
+            if content_piece:
+                print(content_piece, end="", flush=True)
+                contents.append(content_piece)
+        print()
+        return Message(role=Role.AI, content="".join(contents))
